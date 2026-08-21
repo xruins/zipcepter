@@ -19,6 +19,9 @@ const (
 var RootCmd = &cobra.Command{
 	Use:   "zipcepter",
 	Short: "Extract a ZIP file with conversion by external command",
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		return applyFileConfig(cmd)
+	},
 	Run: func(cmd *cobra.Command, args []string) {
 		l, err := zap.NewProduction()
 		if err != nil {
