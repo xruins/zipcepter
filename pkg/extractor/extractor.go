@@ -188,11 +188,11 @@ func ensureDir(dirPath string) error {
 }
 
 func (e *ZIPExtractor) Extract(ctx context.Context, path string) error {
-	r, err := zip.OpenReader(path)
+	r, zf, err := openZIPFile(path, e.logger)
 	if err != nil {
 		return fmt.Errorf("failed to open zip file: %w", err)
 	}
-	defer r.Close()
+	defer zf.Close()
 
 	// Decode all filenames upfront so both phases see consistent names.
 	encoding := e.encoding
@@ -331,7 +331,7 @@ func (e *ZIPExtractor) Extract(ctx context.Context, path string) error {
 	}
 	e.logger.Info("successfully extracted file", zap.String("file", path))
 	if e.deleteSourceFileWhenSuccess {
-		r.Close()
+		zf.Close()
 		err := os.Remove(path)
 		if err != nil {
 			e.logger.Error("failed to remove source file", zap.String("file", path))
