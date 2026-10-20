@@ -35,13 +35,14 @@ func toCommandMap(s map[string]string) (map[string]*Command, error) {
 		if len(split) != 2 {
 			return nil, fmt.Errorf("extension must be form `before:after`. got: %s", ext)
 		}
-		beforeExt := split[0]
 		afterExt := split[1]
 
-		ret[beforeExt] = &Command{
-			targetExtension:      beforeExt,
-			command:              command,
-			replacementExtension: afterExt,
+		for _, beforeExt := range strings.Split(split[0], ",") {
+			ret[beforeExt] = &Command{
+				targetExtension:      beforeExt,
+				command:              command,
+				replacementExtension: afterExt,
+			}
 		}
 	}
 	return ret, nil

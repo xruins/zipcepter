@@ -72,7 +72,9 @@ var concurrency int64
 
 func init() {
 	RootCmd.PersistentFlags().StringVarP(&destination, "destination", "d", "", "Destination extract ZIP files to")
-	RootCmd.PersistentFlags().StringToStringVarP(&extensionAndCommandMap, "map", "m", nil, "Extensions to convert and command for matched files")
+	RootCmd.PersistentFlags().VarP(newMapFlag(&extensionAndCommandMap), "map", "m",
+		`Extensions to convert and command for matched files, formatted as ext[,ext...]:ext=command.
+May be repeated or joined with commas (e.g. -m 'jpg,png:jxl=cjxl - -,wav:flac=flac -c -8 -')`)
 	RootCmd.PersistentFlags().StringSliceVarP(&excludeExtensions, "exclude-extensions", "x", nil, "Extensions to exclude from extraction (comma-separated, without leading dot)")
 	RootCmd.PersistentFlags().BoolVarP(&deleteSourceFileWhenSuccess, "delete-on-success", "s", false, "Delete source file when success")
 	RootCmd.PersistentFlags().Int64VarP(&concurrency, "concurrency", "c", int64(runtime.GOMAXPROCS(0)), "Concurrency limit for conversion commands")
