@@ -195,8 +195,15 @@ func (e *ZIPExtractor) Extract(ctx context.Context, path string) error {
 	defer r.Close()
 
 	// Decode all filenames upfront so both phases see consistent names.
+	encoding := e.encoding
+	if encoding == "" {
+		encoding, err = detectArchiveEncoding(r.File)
+		if err != nil {
+			return fmt.Errorf("failed to detect charset code of file names: %w", err)
+		}
+	}
 	for _, f := range r.File {
-		f.Name, err = decodeFileName(f.Name, f.NonUTF8, e.encoding)
+		f.Name, err = decodeFileName(f.Name, f.NonUTF8, encoding)
 		if err != nil {
 			return fmt.Errorf("failed to convert charset code of file name: %w", err)
 		}
