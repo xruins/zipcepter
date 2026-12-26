@@ -26,10 +26,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_SHA" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          tag="build-$GITHUB_SHA"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$GITHUB_SHA" dist/* --target "$GITHUB_SHA" \
+            gh release create "$tag" dist/* --target "$GITHUB_SHA" \
               --title "Build $GITHUB_SHA" --notes "Automated build for commit $GITHUB_SHA." \
               --repo "$GITHUB_REPOSITORY"
           fi
