@@ -32,10 +32,12 @@ type ZIPExtractor struct {
 	sem                          *semaphore.Weighted
 
 	commandsMap      map[string]*Command
+	rulesMap         map[string]*Command
 	excludeExtension map[string]struct{}
 }
 
 // NewZIPExtractor returns an instance of ZIPExtractor.
+// extensionWithCommands takes precedence over convertRules.
 func NewZIPExtractor(
 	destination string,
 	concurrency int64,
@@ -45,10 +47,15 @@ func NewZIPExtractor(
 	encoding string,
 	logger *zap.Logger,
 	extensionWithCommands map[string]string,
+	convertRules []ConvertRule,
 	excludeExtensions []string) (*ZIPExtractor, error) {
 	m, err := toCommandMap(extensionWithCommands)
 	if err != nil {
 		return nil, fmt.Errorf("malformed extension with commands: %w", err)
+	}
+	rules, err := toRuleMap(convertRules)
+	if err != nil {
+		return nil, fmt.Errorf("malformed convert rules: %w", err)
 	}
 
 	excludeExtension := make(map[string]struct{}, len(excludeExtensions))
@@ -66,6 +73,7 @@ func NewZIPExtractor(
 		logger:                       logger,
 		sem:                          semaphore.NewWeighted(concurrency),
 		commandsMap:                  m,
+		rulesMap:                     rules,
 		excludeExtension:             excludeExtension,
 	}, nil
 }
@@ -84,11 +92,10 @@ type destinationTemplateArgs struct {
 
 // getCommand receives extension of the file and returns corresponding command.
 func (e *ZIPExtractor) getCommand(extension string) *Command {
-	v, ok := e.commandsMap[extension]
-	if !ok {
-		return nil
+	if v, ok := e.commandsMap[extension]; ok {
+		return v
 	}
-	return v
+	return e.rulesMap[NormalizeExtension(extension)]
 }
 
 // extractOriginalFile extracts the content of ZIP file as is.
@@ -102,7 +109,7 @@ func (e *ZIPExtractor) extractOriginalFile(destPath string, f *zip.File) error {
 		return err
 	}
 	if exist {
-		switch e.behaviourOnConversionFailure {
+		switch e.behaviourForConflict {
 		case BehaviourForConflictAbort:
 			return fmt.Errorf("file %s exists already, aborting", destPath)
 		case BehaviourForConflictIgnore:
@@ -267,8 +274,7 @@ func (e *ZIPExtractor) Extract(ctx context.Context, path string) error {
 
 			command := e.getCommand(extension)
 			if command != nil {
-				destPath = strings.TrimSuffix(destPath, filepath.Ext(destPath))
-				destPath += "." + command.replacementExtension
+				destPath = command.convertedPath(destPath)
 
 				exist, err := e.checkFileExistence(destPath)
 				if errors.Is(err, syscall.ENOTDIR) {
@@ -297,7 +303,7 @@ func (e *ZIPExtractor) Extract(ctx context.Context, path string) error {
 				}
 				defer dest.Close()
 
-				output, waitFunc, err := command.execute(ctx, e.destination, f)
+				output, waitFunc, err := command.execute(ctx, destBase, f)
 				if err != nil {
 					e.logger.Warn("failed to start conversion command", zap.Error(err), zap.String("file", f.Name))
 					return e.handleConversionFailure(dest, destPath, origDestPath, f)

@@ -54,6 +54,7 @@ func TestExtract(t *testing.T) {
 		behaviourOnConversionFailure BehaviourOnConversionFailure
 		behaviourForConflict         BehaviourForConflict
 		extensionWithCommands        map[string]string
+		convertRules                 []ConvertRule
 		excludeExtensions            []string
 
 		sourceFile   []byte
@@ -106,6 +107,28 @@ func TestExtract(t *testing.T) {
 			},
 		},
 		{
+			description: "extract with convert rule",
+			destination: "test",
+			sourceFile:  sourceZip,
+			convertRules: []ConvertRule{
+				{FromExt: "TXT", ToExt: "out", Args: []string{"sh", "-c", "cat; echo ' converted'"}, PreserveOriginalExt: true},
+			},
+			wantFiles: map[string][]byte{
+				"./test/file1":         {},
+				"./test/file2.txt.out": []byte("original converted\n"),
+			},
+			notWantFiles: []string{"./test/file2.txt", "./test/file2.out"},
+		},
+		{
+			description:           "map takes precedence over convert rule",
+			destination:           "test",
+			sourceFile:            sourceZip,
+			extensionWithCommands: map[string]string{"txt:txtc": "echo map"},
+			convertRules:          []ConvertRule{{FromExt: "txt", ToExt: "out", Args: []string{"echo", "rule"}}},
+			wantFiles:             map[string][]byte{"./test/file2.txtc": []byte("map\n")},
+			notWantFiles:          []string{"./test/file2.out"},
+		},
+		{
 			description:                  "extract with conversion but keep original file due to conversion failure",
 			destination:                  "test",
 			sourceFile:                   sourceZip,
@@ -145,8 +168,12 @@ func TestExtract(t *testing.T) {
 				"",
 				l,
 				p.extensionWithCommands,
+				p.convertRules,
 				p.excludeExtensions,
 			)
+			if err != nil {
+				t.Fatalf("failed to create extractor: %s", err)
+			}
 
 			gotErr := e.Extract(context.Background(), testZIPPath)
 			if (gotErr != nil) != p.wantErr {
@@ -169,5 +196,92 @@ func TestExtract(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestNewZIPExtractor_InvalidConvertRule(t *testing.T) {
+	for _, arg := range []string{"{{.FileName", "{{.Unknown}}"} {
+		rules := []ConvertRule{{FromExt: "txt", ToExt: "out", Args: []string{"echo", arg}}}
+		if _, err := NewZIPExtractor("", 1, false, 0, 0, "", zap.NewNop(), nil, rules, nil); err == nil {
+			t.Errorf("template %q: want error", arg)
+		}
+	}
+}
+
+func TestGetCommand_ConvertRuleNormalizesExtension(t *testing.T) {
+	rules := []ConvertRule{{FromExt: "jpg", ToExt: "out", Args: []string{"cat"}}}
+	e, err := NewZIPExtractor("", 1, false, 0, 0, "", zap.NewNop(), nil, rules, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ext := range []string{"jpg", "JPG", "jpeg", "JPEG"} {
+		if e.getCommand(ext) == nil {
+			t.Errorf("getCommand(%q) = nil", ext)
+		}
+	}
+	for _, ext := range []string{"", "png"} {
+		if e.getCommand(ext) != nil {
+			t.Errorf("getCommand(%q) matched unexpectedly", ext)
+		}
+	}
+}
+
+func TestExtract_ConflictWithoutConversion(t *testing.T) {
+	conflicts := []struct {
+		name     string
+		conflict BehaviourForConflict
+		want     string
+		wantErr  bool
+	}{
+		{name: "ignore", conflict: BehaviourForConflictIgnore, want: "existing"},
+		{name: "overwrite", conflict: BehaviourForConflictOverWrite, want: "original"},
+		{name: "abort", conflict: BehaviourForConflictAbort, want: "existing", wantErr: true},
+	}
+	for _, c := range conflicts {
+		// the result must not depend on the behaviour on conversion failure
+		for onFailure, failure := range BehaviourOnConversionFailureMap {
+			t.Run(c.name+"/on-failure="+onFailure, func(t *testing.T) {
+				dir := t.TempDir()
+				path := filepath.Join(dir, "file2.txt")
+				if err := os.WriteFile(path, []byte("existing"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				e, err := NewZIPExtractor(dir, 1, false, failure, c.conflict, "", zap.NewNop(), nil, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := e.Extract(context.Background(), "./test.zip"); (err != nil) != c.wantErr {
+					t.Errorf("err = %v, wantErr %v", err, c.wantErr)
+				}
+				got, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != c.want {
+					t.Errorf("content = %q, want %q", got, c.want)
+				}
+			})
+		}
+	}
+}
+
+func TestExtract_CommandPathWithDestinationTemplate(t *testing.T) {
+	dir := t.TempDir()
+	rules := []ConvertRule{{FromExt: "txt", ToExt: "out", Args: []string{"echo", "{{.FilePath}}", "{{.ParentDirectoryPath}}"}}}
+	e, err := NewZIPExtractor(filepath.Join(dir, "{{.ArchiveName}}"), 1, false, 0, 0, "", zap.NewNop(), nil, rules, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Extract(context.Background(), "./test.zip"); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(dir, "test")
+	got, err := os.ReadFile(filepath.Join(dest, "file2.out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dest, "file2.txt") + " " + dest + string(filepath.Separator) + "\n"
+	if string(got) != want {
+		t.Errorf("paths = %q, want %q", got, want)
 	}
 }
